@@ -275,6 +275,8 @@ app.AddCieSPMetadataEndpoints();
 
 Tutti i metadata generati vengono automaticamente esposti su endpoint diversi, che hanno come BasePath `/metadata-cie` (ad esempio, un metadata definito con NomeFile = `metadata.xml` verrà esposto sull'endpoint `/metadata-cie/metadata.xml`): il BasePath può essere cambiato, sovrascrivendo la proprietà `ServiceProvidersMetadataEndpointsBasePath` sulle `CieOptions` nello `Startup.cs`.
 
+Per ottenere un metadata che non cambi a ogni richiesta, e che resti quindi uguale a quello caricato sul portale di federazione, è necessario indicare valori fissi per `Id` sul Service Provider e per `ServiceName` su ogni `AttributeConsumingService` (ad esempio `urn:uuid:` seguito da un UUID v4 generato una sola volta). Se `ServiceName` non è indicato, viene generato un nuovo UUID a ogni richiesta.
+
 All'interno dell'esempio `CIE.AspNetCore.WebApp` è presente un ServiceProvider di esempio per ogni tipologia di profilo, sia configurato in maniera procedurale, sia tramite `IServiceProvidersFactory`.
 
 # Log Handling
