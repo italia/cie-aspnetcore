@@ -38,6 +38,19 @@ public class CieHandlerTests
     }
 
     [Fact]
+    public async Task State_cookie_is_not_readable_by_scripts()
+    {
+        await using var host = await CieTestHost.StartAsync();
+
+        var challenge = await host.GetAsync("/login");
+
+        var cookie = Assert.Single(challenge.Headers.GetValues("Set-Cookie"), c => c.StartsWith("Cie.Properties=", StringComparison.Ordinal));
+        Assert.Contains("httponly", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("secure", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("samesite=none", cookie, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task Login_uses_the_configured_principal_name_claim()
     {
         await using var host = await CieTestHost.StartAsync(configure: o => o.PrincipalNameClaimType = CieClaimTypes.FiscalNumber);
