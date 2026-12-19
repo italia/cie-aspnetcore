@@ -1,0 +1,239 @@
+using CIE.AspNetCore.Authentication.Models;
+using CIE.AspNetCore.Authentication.Tests.Infrastructure;
+using System.Net;
+using System.Text.Json;
+
+namespace CIE.AspNetCore.Authentication.Tests.Handler;
+
+/// <summary>The authentication handler in a hosted application: challenge, callback and sign out.</summary>
+public class CieHandlerTests
+{
+    private static async Task<Dictionary<string, string>> LoginAsync(CieTestHost host, Action<ResponseValues> configure = null)
+    {
+        var challenge = await host.GetAsync("/login");
+        var request = await CieTestHost.ReadSentMessageAsync(challenge);
+
+        var response = await CieFlow.PostResponseAsync(host, "/signin-cie", request.RelayState, CieFlow.SignedResponse(host, request.Xml, configure));
+        Assert.True(CieFlow.IsRedirect(response), $"Unexpected status {response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
+        Assert.Equal("/me", response.Headers.Location.OriginalString);
+
+        var me = await host.GetAsync("/me");
+        Assert.Equal(HttpStatusCode.OK, me.StatusCode);
+        return JsonSerializer.Deserialize<Dictionary<string, string>>(await me.Content.ReadAsStringAsync());
+    }
+
+    [Theory]
+    [InlineData(RequestMethod.Post)]
+    [InlineData(RequestMethod.Redirect)]
+    public async Task Login_creates_the_principal_from_the_response(RequestMethod method)
+    {
+        await using var host = await CieTestHost.StartAsync(method);
+
+        var claims = await LoginAsync(host);
+
+        Assert.Equal("Mario", claims["Name"]);
+        Assert.Equal("Rossi", claims["FamilyName"]);
+        Assert.Equal("RSSMRA80A01H501U", claims["FiscalNumber"]);
+        Assert.Equal("1980-01-01", claims["DateOfBirth"]);
+    }
+
+    [Fact]
+    public async Task Login_uses_the_configured_principal_name_claim()
+    {
+        await using var host = await CieTestHost.StartAsync(configure: o => o.PrincipalNameClaimType = CieClaimTypes.FiscalNumber);
+
+        var claims = await LoginAsync(host);
+
+        Assert.Equal("RSSMRA80A01H501U", claims[System.Security.Claims.ClaimTypes.NameIdentifier]);
+    }
+
+    [Fact]
+    public async Task Metadata_of_the_identity_provider_is_cached_when_enabled()
+    {
+        await using var host = await CieTestHost.StartAsync(configure: o => o.CacheIdpMetadata = true);
+
+        await LoginAsync(host);
+        var downloaded = host.Metadata.Requests;
+        await LoginAsync(host);
+
+        Assert.Equal(1, downloaded);
+        Assert.Equal(downloaded, host.Metadata.Requests);
+    }
+
+    [Fact]
+    public async Task Metadata_of_the_identity_provider_is_downloaded_every_time_when_the_cache_is_disabled()
+    {
+        await using var host = await CieTestHost.StartAsync();
+
+        await LoginAsync(host);
+        var downloaded = host.Metadata.Requests;
+        await LoginAsync(host);
+
+        Assert.True(host.Metadata.Requests > downloaded);
+    }
+
+    [Fact]
+    public async Task Response_signed_with_a_key_that_is_not_in_the_metadata_is_rejected()
+    {
+        await using var host = await CieTestHost.StartAsync();
+        var challenge = await host.GetAsync("/login");
+        var request = await CieTestHost.ReadSentMessageAsync(challenge);
+        var forged = SamlResponseBuilder.Sign(
+            SamlResponseBuilder.Render(SamlResponseBuilder.DefaultBlocks(CieFlow.ValuesFor(host, request.Xml))),
+            TestPki.Attacker, TestPki.Attacker);
+
+        var failure = await Record.ExceptionAsync(async () => await CieFlow.PostResponseAsync(host, "/signin-cie", request.RelayState, forged));
+
+        Assert.NotNull(failure);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.GetAsync("/me")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Response_without_the_state_cookie_is_rejected()
+    {
+        await using var host = await CieTestHost.StartAsync();
+        var challenge = await host.GetAsync("/login");
+        var request = await CieTestHost.ReadSentMessageAsync(challenge);
+        var response = CieFlow.SignedResponse(host, request.Xml);
+
+        await using var other = await CieTestHost.StartAsync();
+        var failure = await Record.ExceptionAsync(async () => await CieFlow.PostResponseAsync(other, "/signin-cie", request.RelayState, response));
+
+        Assert.NotNull(failure);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await other.GetAsync("/me")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Response_for_another_request_is_rejected()
+    {
+        await using var host = await CieTestHost.StartAsync();
+        var challenge = await host.GetAsync("/login");
+        var request = await CieTestHost.ReadSentMessageAsync(challenge);
+
+        var failure = await Record.ExceptionAsync(async () =>
+            await CieFlow.PostResponseAsync(host, "/signin-cie", request.RelayState, CieFlow.SignedResponse(host, request.Xml, v => v.AuthnRequestId = "_another")));
+
+        Assert.NotNull(failure);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.GetAsync("/me")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Login_and_logout_with_the_post_binding()
+    {
+        await using var host = await CieTestHost.StartAsync();
+        await LoginAsync(host);
+
+        var logout = await host.GetAsync("/logout");
+        var request = await CieTestHost.ReadSentMessageAsync(logout);
+        Assert.True(request.IsPost);
+        Assert.Equal("https://idp.test/slo", request.Url);
+        Assert.Contains("LogoutRequest", request.Xml);
+
+        var response = await CieFlow.PostResponseAsync(host, "/signout-cie", request.RelayState, CieFlow.SignedLogoutResponse(host, request.Xml));
+
+        Assert.True(CieFlow.IsRedirect(response), await response.Content.ReadAsStringAsync());
+        Assert.Equal("/bye", response.Headers.Location.OriginalString);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.GetAsync("/me")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Logout_response_signed_by_another_key_does_not_sign_the_user_out()
+    {
+        await using var host = await CieTestHost.StartAsync();
+        await LoginAsync(host);
+        var request = await CieTestHost.ReadSentMessageAsync(await host.GetAsync("/logout"));
+
+        HttpResponseMessage response = null;
+        var failure = await Record.ExceptionAsync(async () => response = await CieFlow.PostResponseAsync(host, "/signout-cie", request.RelayState,
+            CieFlow.SignedLogoutResponse(host, request.Xml, signer: TestPki.Attacker)));
+
+        // the forged response is rejected, either with an error or without redirecting
+        Assert.True(failure is not null || !CieFlow.IsRedirect(response));
+        Assert.Equal(HttpStatusCode.OK, (await host.GetAsync("/me")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Logout_response_for_another_request_does_not_sign_the_user_out()
+    {
+        await using var host = await CieTestHost.StartAsync();
+        await LoginAsync(host);
+        var request = await CieTestHost.ReadSentMessageAsync(await host.GetAsync("/logout"));
+
+        HttpResponseMessage response = null;
+        var failure = await Record.ExceptionAsync(async () => response = await CieFlow.PostResponseAsync(host, "/signout-cie", request.RelayState,
+            CieFlow.SignedLogoutResponse(host, request.Xml, inResponseTo: "_another")));
+
+        Assert.True(failure is not null || !CieFlow.IsRedirect(response));
+        Assert.Equal(HttpStatusCode.OK, (await host.GetAsync("/me")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Logout_response_with_a_failure_status_does_not_sign_the_user_out()
+    {
+        await using var host = await CieTestHost.StartAsync();
+        await LoginAsync(host);
+        var request = await CieTestHost.ReadSentMessageAsync(await host.GetAsync("/logout"));
+
+        HttpResponseMessage response = null;
+        var failure = await Record.ExceptionAsync(async () => response = await CieFlow.PostResponseAsync(host, "/signout-cie", request.RelayState,
+            CieFlow.SignedLogoutResponse(host, request.Xml, status: "urn:oasis:names:tc:SAML:2.0:status:Responder")));
+
+        Assert.True(failure is not null || !CieFlow.IsRedirect(response));
+        Assert.Equal(HttpStatusCode.OK, (await host.GetAsync("/me")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Logout_with_the_redirect_binding_sends_a_signed_request()
+    {
+        await using var host = await CieTestHost.StartAsync(RequestMethod.Redirect);
+        await LoginAsync(host);
+
+        var request = await CieTestHost.ReadSentMessageAsync(await host.GetAsync("/logout"));
+
+        Assert.False(request.IsPost);
+        Assert.Equal("https://idp.test/slo-redirect", request.Url);
+        Assert.NotNull(request.Signature);
+        Assert.Equal("http://www.w3.org/2001/04/xmldsig-more#rsa-sha256", request.SigAlg);
+    }
+
+    [Fact]
+    public async Task Callback_does_not_accept_the_response_sent_with_the_redirect_binding()
+    {
+        await using var host = await CieTestHost.StartAsync();
+        var challenge = await host.GetAsync("/login");
+        var request = await CieTestHost.ReadSentMessageAsync(challenge);
+        var signed = CieFlow.SignedResponse(host, request.Xml);
+
+        // the response of the CIE is delivered only with the POST binding
+        var failure = await Record.ExceptionAsync(async () =>
+            await host.GetAsync($"/signin-cie?SAMLResponse={Uri.EscapeDataString(CieFlow.Compress(signed))}&RelayState={Uri.EscapeDataString(request.RelayState)}"));
+
+        Assert.NotNull(failure);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.GetAsync("/me")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Callback_without_message_is_skipped_when_unrecognized_requests_are_allowed()
+    {
+        await using var host = await CieTestHost.StartAsync(configure: o => o.SkipUnrecognizedRequests = true);
+
+        var response = await host.GetAsync("/signin-cie");
+
+        // the request is passed to the next middleware: there is no endpoint for the callback path
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Unsolicited_response_is_rejected_by_default()
+    {
+        await using var host = await CieTestHost.StartAsync();
+        var challenge = await host.GetAsync("/login");
+        var request = await CieTestHost.ReadSentMessageAsync(challenge);
+        var response = CieFlow.SignedResponse(host, request.Xml);
+
+        await using var other = await CieTestHost.StartAsync();
+        var failure = await Record.ExceptionAsync(async () => await CieFlow.PostResponseAsync(other, "/signin-cie", string.Empty, response));
+
+        Assert.NotNull(failure);
+    }
+}
