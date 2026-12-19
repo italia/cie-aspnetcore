@@ -89,6 +89,11 @@ namespace CIE.AspNetCore.Authentication.Models
         ///   <c>true</c> if [cache idp metadata]; otherwise, <c>false</c>.
         /// </value>
         public bool CacheIdpMetadata { get; set; }
+
+        /// <summary>
+        /// Gets or sets the options for the validation of the XML signatures (accepted algorithms and structure checks).
+        /// </summary>
+        public SignatureValidationOptions SignatureValidation { get; set; } = new SignatureValidationOptions();
         /// <summary>
         /// Gets or sets the security level.
         /// </summary>

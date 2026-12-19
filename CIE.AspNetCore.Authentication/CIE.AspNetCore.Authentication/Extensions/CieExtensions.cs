@@ -54,6 +54,7 @@ namespace CIE.AspNetCore.Authentication.Extensions
         public static AuthenticationBuilder AddCie(this AuthenticationBuilder builder, string authenticationScheme, string displayName, Action<CieOptions> configureOptions)
         {
             builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<CieOptions>, CiePostConfigureOptions>());
+#pragma warning disable ASPDEPR006 // IActionContextAccessor: needed to build the IUrlHelper used by the tag helpers
             builder.Services.TryAdd(ServiceDescriptor.Singleton<IActionContextAccessor, ActionContextAccessor>());
             builder.Services.AddHttpClient("cie");
             builder.Services.TryAddScoped(factory => {
@@ -61,6 +62,7 @@ namespace CIE.AspNetCore.Authentication.Extensions
                 var urlHelperFactory = factory.GetService<IUrlHelperFactory>();
                 return urlHelperFactory.GetUrlHelper(actionContext);
             });
+#pragma warning restore ASPDEPR006
             builder.Services.AddOptions<CieOptions>().Configure(configureOptions);
             builder.Services.TryAddScoped<IServiceProvidersFactory, DefaultServiceProvidersFactory>();
             builder.Services.TryAddScoped<ILogHandler, DefaultLogHandler>();

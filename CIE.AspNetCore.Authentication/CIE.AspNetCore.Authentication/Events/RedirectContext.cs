@@ -1,6 +1,6 @@
-﻿using Microsoft.AspNetCore.Authentication;
+﻿using CIE.AspNetCore.Authentication.Models;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
-using CIE.AspNetCore.Authentication.Models;
 
 namespace CIE.AspNetCore.Authentication.Events
 {
@@ -20,7 +20,7 @@ namespace CIE.AspNetCore.Authentication.Events
             CieOptions options,
             AuthenticationProperties properties,
             object signedProtocolMessage)
-            : base(context, scheme, options, properties) 
+            : base(context, scheme, options, properties)
         {
             SignedProtocolMessage = signedProtocolMessage;
         }

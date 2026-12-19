@@ -1,14 +1,14 @@
-using Microsoft.Extensions.Options;
 using CIE.AspNetCore.Authentication.Models;
-using SPIDSS = CIE.AspNetCore.Authentication.Models.ServiceProviders;
+using CIE.AspNetCore.Authentication.Models.ServiceProviders;
+using Microsoft.Extensions.Options;
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
-using CIE.AspNetCore.Authentication.Models.ServiceProviders;
+using SPIDSS = CIE.AspNetCore.Authentication.Models.ServiceProviders;
 
 namespace CIE.AspNetCore.WebApp
 {
-  public class ServiceProvidersFactory : IServiceProvidersFactory
+    public class ServiceProvidersFactory : IServiceProvidersFactory
     {
         private readonly CieOptions _options;
 
@@ -68,7 +68,7 @@ namespace CIE.AspNetCore.WebApp
                         }
                     },
                     OrganizationName = "Organizzazione fittizia per il collaudo",
-                    OrganizationDisplayName = "Oganizzazione fittizia per il collaudo", 
+                    OrganizationDisplayName = "Oganizzazione fittizia per il collaudo",
                     OrganizationURL = "https://www.asfweb.it/",
                     ContactPersons = new System.Collections.Generic.List<IContactPerson>() {
                         new PublicContactPerson() {
@@ -131,7 +131,7 @@ namespace CIE.AspNetCore.WebApp
                         }
                     },
                     OrganizationName = "Organizzazione fittizia per il collaudo",
-                    OrganizationDisplayName = "Oganizzazione fittizia per il collaudo", 
+                    OrganizationDisplayName = "Oganizzazione fittizia per il collaudo",
                     OrganizationURL = "https://www.asfweb.it/",
                     ContactPersons = new System.Collections.Generic.List<IContactPerson>() {
                         new PublicContactPerson() {

@@ -1,0 +1,13 @@
+<Solution>
+  <Configurations>
+    <Platform Name="Any CPU" />
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Folder Name="/Solution Items/">
+    <File Path=".editorconfig" />
+  </Folder>
+  <Project Path="CIE.AspNetCore.Authentication.Tests/CIE.AspNetCore.Authentication.Tests.csproj" />
+  <Project Path="CIE.AspNetCore.Authentication/CIE.AspNetCore.Authentication.csproj" />
+  <Project Path="CIE.AspNetCore.WebApp/CIE.AspNetCore.WebApp.csproj" />
+</Solution>

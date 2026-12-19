@@ -1,6 +1,6 @@
-﻿using Microsoft.AspNetCore.Authentication;
+﻿using CIE.AspNetCore.Authentication.Models;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
-using CIE.AspNetCore.Authentication.Models;
 
 namespace CIE.AspNetCore.Authentication.Events
 {

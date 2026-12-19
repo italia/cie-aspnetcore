@@ -128,6 +128,11 @@ namespace CIE.AspNetCore.Authentication.Models
         public bool CacheIdpMetadata { get; set; }
 
         /// <summary>
+        /// Gets or sets the options for the validation of the XML signatures (accepted algorithms and structure checks).
+        /// </summary>
+        public SignatureValidationOptions SignatureValidation { get; set; } = new SignatureValidationOptions();
+
+        /// <summary>
         /// Gets or sets the type of the principal name claim.
         /// </summary>
         /// <value>
@@ -175,6 +180,7 @@ namespace CIE.AspNetCore.Authentication.Models
             SkipUnrecognizedRequests = conf.SkipUnrecognizedRequests;
             Certificate = conf.Certificate;
             CacheIdpMetadata = conf.CacheIdpMetadata;
+            SignatureValidation = conf.SignatureValidation ?? new SignatureValidationOptions();
             RequestMethod = conf.RequestMethod;
             SecurityLevel = conf.SecurityLevel;
         }
