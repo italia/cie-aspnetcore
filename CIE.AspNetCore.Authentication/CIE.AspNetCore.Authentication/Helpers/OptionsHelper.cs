@@ -42,6 +42,7 @@ namespace CIE.AspNetCore.Authentication.Helpers
             options.UseTokenLifetime = section.GetValue<bool?>("UseTokenLifetime") ?? false;
             options.SkipUnrecognizedRequests = section.GetValue<bool?>("SkipUnrecognizedRequests") ?? true;
             options.CacheIdpMetadata = section.GetValue<bool?>("CacheIdpMetadata") ?? false;
+            options.SignatureValidation = ReadSignatureValidation(section);
             options.SecurityLevel = section.GetValue<int?>("SecurityLevel") ?? 3;
             var requestMethodParsed = Enum.TryParse<RequestMethod>(section.GetValue<string?>("RequestMethod"), out var requestMethod);
             options.RequestMethod = requestMethodParsed ? requestMethod : RequestMethod.Post;
@@ -96,6 +97,22 @@ namespace CIE.AspNetCore.Authentication.Helpers
             options.SignOutScheme = createdOptions.SignOutScheme;
             options.SkipUnrecognizedRequests = createdOptions.SkipUnrecognizedRequests;
             options.UseTokenLifetime = createdOptions.UseTokenLifetime;
+        }
+        private static SignatureValidationOptions ReadSignatureValidation(IConfigurationSection section)
+        {
+            var result = new SignatureValidationOptions();
+            var validationSection = section.GetSection("SignatureValidation");
+
+            var signatureAlgorithms = validationSection.GetSection("AllowedSignatureAlgorithms").Get<string[]>();
+            if (signatureAlgorithms is { Length: > 0 })
+                result.AllowedSignatureAlgorithms = new System.Collections.Generic.List<string>(signatureAlgorithms);
+
+            var digestAlgorithms = validationSection.GetSection("AllowedDigestAlgorithms").Get<string[]>();
+            if (digestAlgorithms is { Length: > 0 })
+                result.AllowedDigestAlgorithms = new System.Collections.Generic.List<string>(digestAlgorithms);
+
+            result.EnforceSignatureReferenceBinding = validationSection.GetValue<bool?>("EnforceSignatureReferenceBinding") ?? true;
+            return result;
         }
     }
 }

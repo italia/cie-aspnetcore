@@ -37,10 +37,9 @@ namespace CIE.AspNetCore.Authentication
         public CieHandler(IOptionsMonitor<CieOptions> options,
             ILoggerFactory logger,
             UrlEncoder encoder,
-            ISystemClock clock,
             IHttpClientFactory httpClientFactory,
             ILogHandler logHandler)
-            : base(options, logger, encoder, clock)
+            : base(options, logger, encoder)
         {
             _httpClientFactory = httpClientFactory;
             _logHandler = logHandler;
@@ -139,9 +138,16 @@ namespace CIE.AspNetCore.Authentication
         protected override async Task<HandleRequestResult> HandleRemoteAuthenticateAsync()
         {
             AuthenticationProperties properties = new AuthenticationProperties();
-            properties.Load(Request, Options.StateDataFormat);
 
             (string id, ResponseType message, string serializedResponse) = await ExtractInfoFromAuthenticationResponse();
+
+            if (message == null)
+            {
+                // nothing to authenticate: the state of the request is not needed (and may not exist)
+                return await ValidateAuthenticationResponse(null, null, properties, null);
+            }
+
+            properties.Load(Request, Options.StateDataFormat);
 
             try
             {
@@ -247,7 +253,9 @@ namespace CIE.AspNetCore.Authentication
 
             var logoutRequest = requestProperties.GetLogoutRequest();
 
-            var validSignOut = ValidateSignOutResponse(message, logoutRequest, serializedResponse);
+            var metadataIdp = await DownloadMetadataIDP(Options.IdentityProvider.OrganizationUrlMetadata);
+
+            var validSignOut = ValidateSignOutResponse(message, logoutRequest, serializedResponse, metadataIdp);
             if (!validSignOut)
                 return false;
 
@@ -294,34 +302,36 @@ namespace CIE.AspNetCore.Authentication
 
             var metadataIdp = await DownloadMetadataIDP(idp.OrganizationUrlMetadata);
 
-            response.ValidateAuthnResponse(request, metadataIdp, serializedResponse);
+            response.ValidateAuthnResponse(request, metadataIdp, serializedResponse, Options.SignatureValidation);
             return null;
         }
 
         private static readonly XmlSerializer entityDescriptorSerializer = new(typeof(Saml.IdP.EntityDescriptorType));
-        private static readonly ConcurrentDictionary<string, string> metadataCache = new ConcurrentDictionary<string, string>();
+        private static readonly ConcurrentDictionary<string, (string Xml, DateTime RetrievedAtUtc)> metadataCache = new();
+        private static readonly TimeSpan metadataCacheDuration = TimeSpan.FromHours(24);
         private async Task<Saml.IdP.EntityDescriptorType> DownloadMetadataIDP(string urlMetadataIdp)
         {
             string xml = null;
             if (Options.CacheIdpMetadata
-                && metadataCache.ContainsKey(urlMetadataIdp))
+                && metadataCache.TryGetValue(urlMetadataIdp, out var cached)
+                && DateTime.UtcNow - cached.RetrievedAtUtc < metadataCacheDuration)
             {
-                xml = metadataCache[urlMetadataIdp];
+                xml = cached.Xml;
             }
             if (string.IsNullOrWhiteSpace(xml))
             {
-                using var httpClientHandler = new HttpClientHandler();
-                httpClientHandler.ServerCertificateCustomValidationCallback = (message, cert, chain, errors) => { return true; };
-                using var client = new HttpClient(httpClientHandler);
-                xml = await client.GetStringAsync(urlMetadataIdp);
+                // The metadata contain the certificates trusted for the signature of the responses: they must be downloaded
+                // with the standard TLS validation. The Backchannel can be customized through CieOptions if needed.
+                xml = await Options.Backchannel.GetStringAsync(urlMetadataIdp, Context.RequestAborted);
             }
             if (Options.CacheIdpMetadata
                 && !string.IsNullOrWhiteSpace(xml))
             {
-                metadataCache.AddOrUpdate(urlMetadataIdp, xml, (x, y) => xml);
+                metadataCache[urlMetadataIdp] = (xml, DateTime.UtcNow);
             }
-            using var reader = new StringReader(xml);
-            return (Saml.IdP.EntityDescriptorType)entityDescriptorSerializer.Deserialize(reader);
+            using var stringReader = new StringReader(xml);
+            using var xmlReader = System.Xml.XmlReader.Create(stringReader, new System.Xml.XmlReaderSettings { DtdProcessing = System.Xml.DtdProcessing.Prohibit, XmlResolver = null });
+            return (Saml.IdP.EntityDescriptorType)entityDescriptorSerializer.Deserialize(xmlReader);
         }
 
         private HandleRequestResult ValidateCorrelation(AuthenticationProperties properties)
@@ -492,9 +502,9 @@ namespace CIE.AspNetCore.Authentication
             return reader.ReadToEnd();
         }
 
-        private bool ValidateSignOutResponse(LogoutResponseType response, LogoutRequestType request, string serializedResponse)
+        private bool ValidateSignOutResponse(LogoutResponseType response, LogoutRequestType request, string serializedResponse, Saml.IdP.EntityDescriptorType metadataIdp)
         {
-            var valid = response.Status.StatusCode.Value == SamlConst.Success && SamlHandler.ValidateLogoutResponse(response, request, serializedResponse);
+            var valid = response.Status.StatusCode.Value == SamlConst.Success && SamlHandler.ValidateLogoutResponse(response, request, serializedResponse, metadataIdp, Options.SignatureValidation);
             if (valid)
             {
                 return true;
@@ -711,7 +721,13 @@ namespace CIE.AspNetCore.Authentication
         public static void SetLogoutRequest(this AuthenticationProperties properties, LogoutRequestType request) =>
             properties.Items["LogoutRequest"] = SamlHandler.SerializeMessage(request);
         public static LogoutRequestType GetLogoutRequest(this AuthenticationProperties properties) =>
-            SamlHandler.DeserializeMessage<LogoutRequestType>(properties.Items["LogoutRequest"]);
+            SamlHandler.DeserializeMessage<LogoutRequestType>(GetRequiredItem(properties, "LogoutRequest"));
+
+        private static string GetRequiredItem(AuthenticationProperties properties, string key)
+        {
+            BusinessValidation.ValidationCondition(() => !properties.Items.TryGetValue(key, out var value) || string.IsNullOrEmpty(value), ErrorLocalization.CiePropertiesNotFound);
+            return properties.Items[key];
+        }
 
         public static void SetSubjectNameId(this AuthenticationProperties properties, string subjectNameId) => properties.Items["subjectNameId"] = subjectNameId;
         public static string GetSubjectNameId(this AuthenticationProperties properties) => properties.Items["subjectNameId"];
@@ -727,7 +743,9 @@ namespace CIE.AspNetCore.Authentication
             response.Cookies.Append(CieDefaults.CookieName, encryptor.Protect(properties), new CookieOptions()
             {
                 SameSite = SameSiteMode.None,
-                Secure = true
+                Secure = true,
+                // the cookie is only read by the server, when the IdP posts the response back: scripts must not see it
+                HttpOnly = true
             });
         }
 

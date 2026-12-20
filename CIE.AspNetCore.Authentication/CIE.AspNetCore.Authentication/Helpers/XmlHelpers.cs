@@ -1,5 +1,7 @@
-﻿using CIE.AspNetCore.Authentication.Resources;
+﻿using CIE.AspNetCore.Authentication.Models;
+using CIE.AspNetCore.Authentication.Resources;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -72,12 +74,18 @@ namespace CIE.AspNetCore.Authentication.Helpers
         /// <param name="signedDocument">The signed document.</param>
         /// <param name="xmlMetadata">The XML metadata.</param>
         /// <returns></returns>
-        internal static bool VerifySignature(XmlDocument signedDocument, Saml.IdP.EntityDescriptorType xmlMetadata = null)
+        internal static bool VerifySignature(XmlDocument signedDocument, Saml.IdP.EntityDescriptorType xmlMetadata = null, SignatureValidationOptions options = null)
         {
             BusinessValidation.Argument(signedDocument, string.Format(ErrorLocalization.ParameterCantNullOrEmpty, nameof(signedDocument)));
+            options ??= new SignatureValidationOptions();
 
             try
             {
+                if (options.EnforceSignatureReferenceBinding && !HasValidSignatureStructure(signedDocument))
+                {
+                    return false;
+                }
+
                 if (xmlMetadata is not null)
                 {
                     var validated = false;
@@ -92,7 +100,7 @@ namespace CIE.AspNetCore.Authentication.Helpers
                                 var x509Cert = keyData.Items.FirstOrDefault(i => i is byte[]) as byte[];
                                 if (x509Cert is not null)
                                 {
-                                    validated |= VerifyAllSignatures(signedDocument, new X509Certificate2(x509Cert));
+                                    validated |= VerifyAllSignatures(signedDocument, options, X509Helpers.LoadCertificate(x509Cert));
                                 }
                             }
                         }
@@ -101,7 +109,7 @@ namespace CIE.AspNetCore.Authentication.Helpers
                 }
                 else
                 {
-                    return VerifyAllSignatures(signedDocument);
+                    return VerifyAllSignatures(signedDocument, options);
                 }
             }
             catch (Exception)
@@ -110,7 +118,146 @@ namespace CIE.AspNetCore.Authentication.Helpers
             }
         }
 
-        private static bool VerifyAllSignatures(XmlDocument signedDocument, X509Certificate2? publicMetadataCert = null)
+        /// <summary>
+        /// Loads an XML message received from a remote party. DTDs are prohibited and no external resource is resolved,
+        /// as SAML messages must not contain a DOCTYPE (protection from entity expansion and XXE attacks).
+        /// </summary>
+        internal static XmlDocument LoadXmlSecure(string xml)
+        {
+            var settings = new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null
+            };
+            using var stringReader = new System.IO.StringReader(xml);
+            using var xmlReader = XmlReader.Create(stringReader, settings);
+            var doc = new XmlDocument() { PreserveWhitespace = true, XmlResolver = null };
+            doc.Load(xmlReader);
+            return doc;
+        }
+
+        private const string SamlAssertionNamespace = "urn:oasis:names:tc:SAML:2.0:assertion";
+
+        /// <summary>
+        /// Checks that the signature uses only the algorithms allowed by the options.
+        /// </summary>
+        private static bool UsesAllowedAlgorithms(SignedXml signedXml, SignatureValidationOptions options)
+        {
+            if (!options.AllowedSignatureAlgorithms.Contains(signedXml.SignatureMethod ?? string.Empty))
+                return false;
+
+            foreach (Reference reference in signedXml.SignedInfo.References)
+            {
+                if (!options.AllowedDigestAlgorithms.Contains(reference.DigestMethod ?? string.Empty))
+                    return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Checks the structure of the signatures of a SAML message (protection from XML signature wrapping):
+        /// every Assertion must be a direct child of the root element and carry a signature that is its direct child and references its ID; there
+        /// are no other signatures; the IDs referenced are unique in the document.
+        /// </summary>
+        private static bool HasValidSignatureStructure(XmlDocument document)
+        {
+            var root = document.DocumentElement;
+            if (root is null)
+                return false;
+
+            var signatures = document.GetElementsByTagName("Signature", SignedXml.XmlDsigNamespaceUrl).Cast<XmlElement>().ToList();
+            if (signatures.Count == 0)
+                return false;
+
+            var signedElements = new System.Collections.Generic.HashSet<XmlElement>();
+            foreach (var signature in signatures)
+            {
+                if (signature.ParentNode is not XmlElement parent)
+                    return false;
+
+                var isRoot = ReferenceEquals(parent, root);
+                var isAssertion = parent.LocalName == "Assertion"
+                    && parent.NamespaceURI == SamlAssertionNamespace
+                    && ReferenceEquals(parent.ParentNode, root);
+                if (!isRoot && !isAssertion)
+                    return false;
+
+                // one signature per signed element
+                if (!signedElements.Add(parent))
+                    return false;
+
+                var id = parent.GetAttribute("ID");
+                if (string.IsNullOrEmpty(id))
+                    return false;
+
+                // exactly one Reference, pointing to the parent element
+                var references = signature.ChildNodes.Cast<XmlNode>()
+                    .OfType<XmlElement>()
+                    .Where(e => e.LocalName == "SignedInfo" && e.NamespaceURI == SignedXml.XmlDsigNamespaceUrl)
+                    .SelectMany(e => e.ChildNodes.Cast<XmlNode>().OfType<XmlElement>())
+                    .Where(e => e.LocalName == "Reference" && e.NamespaceURI == SignedXml.XmlDsigNamespaceUrl)
+                    .ToList();
+                if (references.Count != 1 || references[0].GetAttribute("URI") != "#" + id)
+                    return false;
+
+                // the ID must not be used by any other element (also with the other spellings recognized by SignedXml)
+                var count = 0;
+                foreach (XmlElement element in document.GetElementsByTagName("*"))
+                {
+                    if (element.GetAttribute("ID") == id || element.GetAttribute("Id") == id || element.GetAttribute("id") == id)
+                        count++;
+                }
+                if (count != 1)
+                    return false;
+            }
+
+            // every Assertion must be a direct child of the root and signed
+            var assertions = document.GetElementsByTagName("Assertion", SamlAssertionNamespace);
+            foreach (XmlElement assertion in assertions)
+            {
+                if (!ReferenceEquals(assertion.ParentNode, root) || !signedElements.Contains(assertion))
+                    return false;
+            }
+
+            // a message without assertions (e.g. LogoutResponse) must be signed on the root
+            return assertions.Count > 0 || signedElements.Contains(root);
+        }
+
+        /// <summary>
+        /// Loads the signature in the SignedXml. Some tools (xmlsec1 with a template, for instance) leave the X509Certificate
+        /// of the KeyInfo empty, and SignedXml cannot load a signature that contains an empty certificate. That KeyInfo is not
+        /// needed when the signature is verified with the certificate of the identity provider, so it is detached from the
+        /// message only while the signature is read, and put back in its place before the digests are computed (the digest of
+        /// the Response includes the signature of the Assertion, KeyInfo included).
+        /// </summary>
+        private static void LoadSignature(SignedXml signedXml, XmlElement signatureElement)
+        {
+            var detached = new List<(XmlNode Parent, XmlNode? Next, XmlNode Node)>();
+            foreach (var keyInfo in signatureElement.ChildNodes.Cast<XmlNode>()
+                .OfType<XmlElement>()
+                .Where(e => e.LocalName == "KeyInfo" && e.NamespaceURI == SignedXml.XmlDsigNamespaceUrl)
+                .Where(e => e.GetElementsByTagName("X509Certificate", SignedXml.XmlDsigNamespaceUrl).Cast<XmlElement>().Any(c => string.IsNullOrWhiteSpace(c.InnerText)))
+                .ToList())
+            {
+                detached.Add((signatureElement, keyInfo.NextSibling, keyInfo));
+                signatureElement.RemoveChild(keyInfo);
+            }
+
+            try
+            {
+                signedXml.LoadXml(signatureElement);
+            }
+            finally
+            {
+                for (var i = detached.Count - 1; i >= 0; i--)
+                {
+                    detached[i].Parent.InsertBefore(detached[i].Node, detached[i].Next);
+                }
+            }
+        }
+
+        private static bool VerifyAllSignatures(XmlDocument signedDocument, SignatureValidationOptions options, X509Certificate2? publicMetadataCert = null)
         {
             bool internalResult = true;
 
@@ -124,7 +271,11 @@ namespace CIE.AspNetCore.Authentication.Helpers
             foreach (var signatureNode in signatureNodes)
             {
                 SignedXml signedXml = new(signedDocument);
-                signedXml.LoadXml((XmlElement)signatureNode);
+                LoadSignature(signedXml, (XmlElement)signatureNode);
+                if (!UsesAllowedAlgorithms(signedXml, options))
+                {
+                    return false;
+                }
                 internalResult &= publicMetadataCert is null
                     ? signedXml.CheckSignature()
                     : signedXml.CheckSignature(publicMetadataCert, true);

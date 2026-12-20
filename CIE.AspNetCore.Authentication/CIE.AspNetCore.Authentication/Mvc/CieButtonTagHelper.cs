@@ -1,8 +1,8 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using CIE.AspNetCore.Authentication.Models;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.AspNetCore.Razor.TagHelpers;
 using Microsoft.Extensions.Options;
-using CIE.AspNetCore.Authentication.Models;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -56,7 +56,7 @@ namespace CIE.AspNetCore.Authentication
             var a = new TagBuilder("a");
             a.Attributes.Add("href", ChallengeUrl);
 
-            a.InnerHtml.AppendHtml(spanIcon); 
+            a.InnerHtml.AppendHtml(spanIcon);
             return a;
         }
 

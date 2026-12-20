@@ -19,7 +19,8 @@ namespace CIE.AspNetCore.Authentication.Saml
                 || DateTime.TryParseExact(s, DateTimeShortFormat, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out result)))
             {
                 throw new System.Exception(string.Format(ErrorLocalization.ParameterNotValid, fieldName));
-            };
+            }
+            ;
             return result;
         }
 

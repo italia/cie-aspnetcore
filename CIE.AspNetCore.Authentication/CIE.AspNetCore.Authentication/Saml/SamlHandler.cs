@@ -193,11 +193,10 @@ namespace CIE.AspNetCore.Authentication.Saml
         /// <param name="metadataIdp">The metadata idp.</param>
         /// <exception cref="Exception">
         /// </exception>
-        public static void ValidateAuthnResponse(this ResponseType response, AuthnRequestType request, Saml.IdP.EntityDescriptorType metadataIdp, string serializedResponse)
+        public static void ValidateAuthnResponse(this ResponseType response, AuthnRequestType request, Saml.IdP.EntityDescriptorType metadataIdp, string serializedResponse, SignatureValidationOptions signatureValidationOptions = null)
         {
             // Verify signature
-            var xmlDoc = new XmlDocument() { PreserveWhitespace = true };
-            xmlDoc.LoadXml(serializedResponse);
+            var xmlDoc = XmlHelpers.LoadXmlSecure(serializedResponse);
 
             BusinessValidation.ValidationCondition(() => response.Status == null, ErrorLocalization.StatusNotValid);
             BusinessValidation.ValidationCondition(() => response.Status.StatusCode == null, ErrorLocalization.StatusCodeNotValid);
@@ -228,13 +227,13 @@ namespace CIE.AspNetCore.Authentication.Saml
             BusinessValidation.ValidationCondition(() => response.GetAssertion()?.Signature == null, ErrorLocalization.AssertionSignatureNotFound);
             BusinessValidation.ValidationCondition(() => response.GetAssertion().Signature.KeyInfo.GetX509Data().GetBase64X509Certificate() != response.Signature.KeyInfo.GetX509Data().GetBase64X509Certificate(), ErrorLocalization.AssertionSignatureDifferent);
             //var metadataXmlDoc = metadataIdp.SerializeToXmlDoc();
-            BusinessValidation.ValidationCondition(() => !XmlHelpers.VerifySignature(xmlDoc, metadataIdp), ErrorLocalization.InvalidSignature);
+            BusinessValidation.ValidationCondition(() => !XmlHelpers.VerifySignature(xmlDoc, metadataIdp, signatureValidationOptions), ErrorLocalization.InvalidSignature);
 
             BusinessValidation.ValidationCondition(() => response.Version != SamlConst.Version, ErrorLocalization.VersionNotValid);
             BusinessValidation.ValidationNotNullNotWhitespace(response.ID, nameof(response.ID));
 
             BusinessValidation.ValidationNotNull(response.GetAssertion()?.GetAttributeStatement(), ErrorFields.Assertion);
-            BusinessValidation.ValidationCondition(() => response.GetAssertion().GetAttributeStatement()?.GetAttributes()?.Count() == 0, ErrorLocalization.AttributeNotFound);
+            BusinessValidation.ValidationCondition(() => (response.GetAssertion().GetAttributeStatement()?.GetAttributes()?.Count() ?? 0) == 0, ErrorLocalization.AttributeNotFound);
             BusinessValidation.ValidationCondition(() => response.GetAssertion().GetAttributeStatement()?.GetAttributes()?.Any(a => a.AttributeValue == null) ?? false, ErrorLocalization.AttributeNotFound);
 
             var listAttribute = new List<string>
@@ -294,7 +293,7 @@ namespace CIE.AspNetCore.Authentication.Saml
             BusinessValidation.ValidationNotNullNotWhitespace(response.GetAssertion().ID, ErrorFields.ID);
             BusinessValidation.ValidationCondition(() => response.GetAssertion().Version != SamlConst.Version, string.Format(ErrorLocalization.DifferentFrom, ErrorFields.Version, SamlConst.Version));
 
-            BusinessValidation.ValidationCondition(() => response.GetAssertion().IssueInstant == null, string.Format(ErrorLocalization.NotSpecified, ErrorFields.IssueInstant));
+            BusinessValidation.ValidationCondition(() => response.GetAssertion().IssueInstant == default, string.Format(ErrorLocalization.Missing, ErrorFields.IssueInstant));
             DateTimeOffset assertionIssueIstant = response.GetAssertion().IssueInstant;
 
             BusinessValidation.ValidationCondition(() => assertionIssueIstant > issueIstantRequest.AddMinutes(10), ErrorLocalization.IssueIstantAssertionGreaterThanRequest);
@@ -323,7 +322,6 @@ namespace CIE.AspNetCore.Authentication.Saml
             BusinessValidation.ValidationNotNullNotWhitespace(response.GetAssertion().Subject.GetSubjectConfirmation().SubjectConfirmationData.InResponseTo, ErrorFields.InResponseTo);
             BusinessValidation.ValidationCondition(() => !response.GetAssertion().Subject.GetSubjectConfirmation().SubjectConfirmationData.InResponseTo.Equals(request.ID), string.Format(ErrorLocalization.ParameterNotValid, ErrorFields.InResponseTo));
 
-            BusinessValidation.ValidationCondition(() => response.GetAssertion().Subject.GetSubjectConfirmation().SubjectConfirmationData.NotOnOrAfter == null, string.Format(ErrorLocalization.NotSpecified, "Assertion.SubjectConfirmationData.NotOnOrAfter"));
             BusinessValidation.ValidationCondition(() => response.GetAssertion().Subject.GetSubjectConfirmation().SubjectConfirmationData.NotOnOrAfter == DateTime.MinValue, string.Format(ErrorLocalization.Missing, "Assertion.SubjectConfirmationData.NotOnOrAfter"));
             DateTimeOffset notOnOrAfter = new DateTimeOffset(response.GetAssertion().Subject.GetSubjectConfirmation().SubjectConfirmationData.NotOnOrAfter);
             BusinessValidation.ValidationCondition(() => notOnOrAfter < DateTimeOffset.UtcNow, ErrorLocalization.NotOnOrAfterLessThenRequest);
@@ -466,12 +464,14 @@ namespace CIE.AspNetCore.Authentication.Saml
         /// <param name="response"></param>
         /// <param name="request"></param>
         /// <returns>True if valid, false otherwise</returns>
-        public static bool ValidateLogoutResponse(LogoutResponseType response, LogoutRequestType request, string serializedResponse)
+        public static bool ValidateLogoutResponse(LogoutResponseType response, LogoutRequestType request, string serializedResponse, Saml.IdP.EntityDescriptorType metadataIdp, SignatureValidationOptions signatureValidationOptions = null)
         {
-            var xmlDoc = new XmlDocument() { PreserveWhitespace = true };
-            xmlDoc.LoadXml(serializedResponse);
+            var xmlDoc = XmlHelpers.LoadXmlSecure(serializedResponse);
 
-            BusinessValidation.ValidationCondition(() => !XmlHelpers.VerifySignature(xmlDoc), ErrorLocalization.InvalidSignature);
+            // the signature must be verified against the certificates in the identity provider metadata, not against the key embedded in the message
+            BusinessValidation.ValidationNotNull(metadataIdp, ErrorLocalization.InvalidSignature);
+            BusinessValidation.ValidationCondition(() => !string.Equals(response.Issuer?.Value, metadataIdp.entityID, StringComparison.OrdinalIgnoreCase), ErrorLocalization.InvalidSignature);
+            BusinessValidation.ValidationCondition(() => !XmlHelpers.VerifySignature(xmlDoc, metadataIdp, signatureValidationOptions), ErrorLocalization.InvalidSignature);
 
             return (response.InResponseTo == request.ID);
         }
@@ -533,7 +533,8 @@ namespace CIE.AspNetCore.Authentication.Saml
         {
             var serializer = serializers[typeof(T)];
             using var stringReader = new StringReader(message);
-            return serializer.Deserialize(stringReader) as T;
+            using var xmlReader = XmlReader.Create(stringReader, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+            return serializer.Deserialize(xmlReader) as T;
         }
 
         private class ErrorFields
