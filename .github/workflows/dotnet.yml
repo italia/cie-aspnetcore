@@ -156,6 +156,9 @@ jobs:
           exit 1
         fi
         echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+        # spid-sp-test posts the responses to the application over https: it must trust the development certificate
+        dotnet dev-certs https --export-path "$RUNNER_TEMP/devcert.pem" --format Pem --no-password
+        echo "REQUESTS_CA_BUNDLE=$RUNNER_TEMP/devcert.pem" >> "$GITHUB_ENV"
     - name: Test Metadata cie-sp-public with spid-sp-test
       run: spid_sp_test --metadata-url https://localhost:5001/metadata-cie/metadata1.xml --extra --debug ERROR --profile cie-sp-public
     - name: Test Metadata cie-sp-private with spid-sp-test
