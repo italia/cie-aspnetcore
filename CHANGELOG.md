@@ -3,6 +3,14 @@
 Tutte le modifiche rilevanti del progetto sono documentate in questo file.
 Il formato si basa su [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/) e il progetto adotta il [Versionamento Semantico](https://semver.org/lang/it/).
 
+## [3.0.1]
+
+### Sicurezza
+- La dimensione dei messaggi SAML del redirect binding, una volta decompressi, è limitata a 1 MiB: i messaggi vengono decompressi prima di qualsiasi validazione e una richiesta piccola poteva allocare molta memoria.
+
+### Modificato
+- Aggiornate le GitHub Actions alle ultime versioni major e rivista la policy di sicurezza (`SECURITY.md`).
+
 ## [3.0.0]
 
 Nuova major, con modifiche non retrocompatibili. Le istruzioni per l'aggiornamento dalla 2.x alla 3.x sono nella sezione "Upgrade" del [README](README.md).
