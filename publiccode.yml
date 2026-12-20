@@ -5,7 +5,7 @@ publiccodeYmlVersion: "1"
 name: CIE.AspNetCore.Authentication
 url: https://github.com/italia/cie-aspnetcore.git
 landingURL: https://github.com/italia/cie-aspnetcore
-softwareVersion: "3.0.0"
+softwareVersion: "3.0.1"
 softwareType: library
 platforms:
   - web
