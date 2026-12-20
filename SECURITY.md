@@ -2,12 +2,14 @@
 
 ## Supported Versions
 
-We release patches for security vulnerabilities in the following versions:
+Security fixes are released only for the latest major version:
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 1.0.x   | :white_check_mark: |
-| < 1.0   | :x:                |
+| 3.x   | :white_check_mark: |
+| <= 2.x   | :x:                |
+
+Versions up to the one that fixed a published advisory are vulnerable and deprecated on NuGet. For instance, CVE-2025-24895 ([GHSA-vq63-8f72-f486](https://github.com/italia/cie-aspnetcore/security/advisories/GHSA-vq63-8f72-f486)) affects the versions before 2.1.0. Please upgrade to the latest major version: the upgrade steps are in the README.
 
 ## Reporting a Vulnerability
 
@@ -27,7 +29,6 @@ We will notify users of security updates through:
 
 - GitHub Releases
 - Security advisories on our GitHub repository
-- Email notifications (if subscribed)
 
 ## Security Best Practices
 
