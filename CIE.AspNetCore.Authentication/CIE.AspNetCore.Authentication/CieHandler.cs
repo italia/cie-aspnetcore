@@ -323,11 +323,12 @@ namespace CIE.AspNetCore.Authentication
                 // The metadata contain the certificates trusted for the signature of the responses: they must be downloaded
                 // with the standard TLS validation. The Backchannel can be customized through CieOptions if needed.
                 xml = await Options.Backchannel.GetStringAsync(urlMetadataIdp, Context.RequestAborted);
-            }
-            if (Options.CacheIdpMetadata
-                && !string.IsNullOrWhiteSpace(xml))
-            {
-                metadataCache[urlMetadataIdp] = (xml, DateTime.UtcNow);
+                // Only a new download restarts the cache duration: a cache hit must not extend it, or the metadata would never be refreshed
+                if (Options.CacheIdpMetadata
+                    && !string.IsNullOrWhiteSpace(xml))
+                {
+                    metadataCache[urlMetadataIdp] = (xml, DateTime.UtcNow);
+                }
             }
             using var stringReader = new StringReader(xml);
             using var xmlReader = System.Xml.XmlReader.Create(stringReader, new System.Xml.XmlReaderSettings { DtdProcessing = System.Xml.DtdProcessing.Prohibit, XmlResolver = null });

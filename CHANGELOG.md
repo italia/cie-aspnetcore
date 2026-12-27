@@ -3,6 +3,11 @@
 Tutte le modifiche rilevanti del progetto sono documentate in questo file.
 Il formato si basa su [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/) e il progetto adotta il [Versionamento Semantico](https://semver.org/lang/it/).
 
+## [Non rilasciato]
+
+### Corretto
+- Con `CacheIdpMetadata` attivo, il metadata dell'IdP in cache scade 24 ore dopo il download. Prima ogni login servito dalla cache riportava a zero la durata, quindi con almeno un login al giorno il metadata (con i certificati di firma) non veniva più riscaricato fino al riavvio dell'applicazione.
+
 ## [3.0.1]
 
 ### Sicurezza
