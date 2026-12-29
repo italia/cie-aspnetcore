@@ -1,6 +1,8 @@
 using CIE.AspNetCore.Authentication.Models;
 using CIE.AspNetCore.Authentication.Tests.Infrastructure;
+using System.Collections.Concurrent;
 using System.Net;
+using System.Reflection;
 using System.Text.Json;
 
 namespace CIE.AspNetCore.Authentication.Tests.Handler;
@@ -71,6 +73,25 @@ public class CieHandlerTests
 
         Assert.Equal(1, downloaded);
         Assert.Equal(downloaded, host.Metadata.Requests);
+    }
+
+    [Fact]
+    public async Task Metadata_of_the_identity_provider_cached_is_not_kept_longer_by_its_use()
+    {
+        await using var host = await CieTestHost.StartAsync(configure: o => o.CacheIdpMetadata = true);
+        var url = host.Context.IdentityProvider.OrganizationUrlMetadata;
+        var cache = (ConcurrentDictionary<string, (string Xml, DateTime RetrievedAtUtc)>)typeof(CieHandler)
+            .GetField("metadataCache", BindingFlags.NonPublic | BindingFlags.Static)
+            .GetValue(null);
+
+        await LoginAsync(host);
+        // The metadata were downloaded 23 hours ago: they are still valid, and a login uses them
+        var retrievedAt = DateTime.UtcNow.AddHours(-23);
+        cache[url] = (cache[url].Xml, retrievedAt);
+        await LoginAsync(host);
+
+        Assert.Equal(1, host.Metadata.Requests);
+        Assert.Equal(retrievedAt, cache[url].RetrievedAtUtc);
     }
 
     [Fact]
