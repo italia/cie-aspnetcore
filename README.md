@@ -180,7 +180,7 @@ Oltre a quelle viste nella sezione di configurazione, `CieOptions` espone le seg
 | `SkipUnrecognizedRequests` | `true` da configurazione, `false` da codice | Se `true`, le richieste al `CallbackPath` che non contengono una risposta CIE vengono lasciate passare agli altri middleware. |
 | `AllowUnsolicitedLogins` | `false` | Consente risposte non precedute da una richiesta (sconsigliato). |
 | `UseTokenLifetime` | `false` da configurazione, `true` da codice | La durata della sessione segue quella dell'asserzione. |
-| `CacheIdpMetadata` | `false` | Mantiene in cache il metadata dell'IdP scaricato. |
+| `CacheIdpMetadata` | `false` | Mantiene in cache per 24 ore il metadata dell'IdP scaricato. Se il rinnovo fallisce continua a usare la copia precedente e riprova dopo un minuto. |
 | `PrincipalNameClaimType` | `FiscalNumber` | Claim usato come nome del `ClaimsPrincipal` (solo da codice). |
 | `ServiceProvidersMetadataEndpointsBasePath` | `/metadata-cie` | Percorso base degli endpoint dei metadata (solo da codice). |
 | `SignatureValidation` | vedi upgrade 2.x → 3.x | Algoritmi di firma accettati e controllo della struttura delle firme. |
