@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace CIE.AspNetCore.Authentication.Tests.Handler;
 
@@ -92,6 +93,78 @@ public class CieHandlerTests
 
         Assert.Equal(1, host.Metadata.Requests);
         Assert.Equal(retrievedAt, cache[url].RetrievedAtUtc);
+    }
+
+    private static T CacheField<T>(string name)
+        => (T)typeof(CieHandler).GetField(name, BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+
+    private static ConcurrentDictionary<string, (string Xml, DateTime RetrievedAtUtc)> MetadataCache
+        => CacheField<ConcurrentDictionary<string, (string Xml, DateTime RetrievedAtUtc)>>("metadataCache");
+
+    private static ConcurrentDictionary<string, DateTime> RetryAfter
+        => CacheField<ConcurrentDictionary<string, DateTime>>("metadataRetryAfterUtc");
+
+    private static void Expire(string url)
+        => MetadataCache[url] = (MetadataCache[url].Xml, DateTime.UtcNow.AddHours(-25));
+
+    [Theory]
+    [InlineData("unavailable")]
+    [InlineData("html")]
+    [InlineData("no signing certificate")]
+    public async Task Previous_metadata_are_used_when_the_refresh_fails_and_the_refresh_is_retried_later(string failure)
+    {
+        await using var host = await CieTestHost.StartAsync(configure: o => o.CacheIdpMetadata = true);
+        var url = host.Context.IdentityProvider.OrganizationUrlMetadata;
+        await LoginAsync(host);
+        var valid = host.Metadata.Xml;
+        Expire(url);
+        var previous = MetadataCache[url];
+
+        switch (failure)
+        {
+            case "unavailable":
+                host.Metadata.Status = HttpStatusCode.ServiceUnavailable;
+                break;
+            case "html":
+                host.Metadata.Xml = "<html><body>maintenance</body></html>";
+                break;
+            default:
+                host.Metadata.Xml = Regex.Replace(valid, @"<(\w+:)?KeyDescriptor[\s\S]*?</(\w+:)?KeyDescriptor>", string.Empty);
+                Assert.NotEqual(valid, host.Metadata.Xml);
+                break;
+        }
+
+        await LoginAsync(host);
+        Assert.Equal(2, host.Metadata.Requests);
+        Assert.Equal(previous, MetadataCache[url]);
+
+        // No other attempt before the retry delay
+        await LoginAsync(host);
+        Assert.Equal(2, host.Metadata.Requests);
+
+        host.Metadata.Status = HttpStatusCode.OK;
+        host.Metadata.Xml = valid;
+        RetryAfter[url] = DateTime.UtcNow.AddSeconds(-1);
+        await LoginAsync(host);
+        Assert.Equal(3, host.Metadata.Requests);
+        Assert.True(MetadataCache[url].RetrievedAtUtc > previous.RetrievedAtUtc);
+        Assert.False(RetryAfter.ContainsKey(url));
+    }
+
+    [Fact]
+    public async Task Unreadable_metadata_are_not_cached()
+    {
+        await using var host = await CieTestHost.StartAsync(configure: o => o.CacheIdpMetadata = true);
+        var url = host.Context.IdentityProvider.OrganizationUrlMetadata;
+        var valid = host.Metadata.Xml;
+        host.Metadata.Xml = "<html><body>maintenance</body></html>";
+
+        await Assert.ThrowsAnyAsync<Exception>(() => LoginAsync(host));
+        Assert.False(MetadataCache.ContainsKey(url));
+
+        host.Metadata.Xml = valid;
+        await LoginAsync(host);
+        Assert.Equal(2, host.Metadata.Requests);
     }
 
     [Fact]

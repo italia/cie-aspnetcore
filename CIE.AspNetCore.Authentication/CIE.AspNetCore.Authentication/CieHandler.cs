@@ -21,6 +21,7 @@ using System.Security.Claims;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Encodings.Web;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Web;
 using System.Xml.Serialization;
@@ -309,31 +310,84 @@ namespace CIE.AspNetCore.Authentication
         private static readonly XmlSerializer entityDescriptorSerializer = new(typeof(Saml.IdP.EntityDescriptorType));
         private static readonly ConcurrentDictionary<string, (string Xml, DateTime RetrievedAtUtc)> metadataCache = new();
         private static readonly TimeSpan metadataCacheDuration = TimeSpan.FromHours(24);
+        private static readonly ConcurrentDictionary<string, DateTime> metadataRetryAfterUtc = new();
+        private static readonly TimeSpan metadataRetryDelay = TimeSpan.FromMinutes(1);
+        private static readonly TimeSpan metadataRefreshTimeout = TimeSpan.FromSeconds(10);
         private async Task<Saml.IdP.EntityDescriptorType> DownloadMetadataIDP(string urlMetadataIdp)
         {
-            string xml = null;
+            string previousXml = null;
             if (Options.CacheIdpMetadata
-                && metadataCache.TryGetValue(urlMetadataIdp, out var cached)
-                && DateTime.UtcNow - cached.RetrievedAtUtc < metadataCacheDuration)
+                && metadataCache.TryGetValue(urlMetadataIdp, out var cached))
             {
-                xml = cached.Xml;
+                if (DateTime.UtcNow - cached.RetrievedAtUtc < metadataCacheDuration
+                    || (metadataRetryAfterUtc.TryGetValue(urlMetadataIdp, out var retryAfter) && DateTime.UtcNow < retryAfter))
+                {
+                    return DeserializeMetadata(cached.Xml);
+                }
+                previousXml = cached.Xml;
+                // The requests that arrive during this download use the previous copy instead of waiting for it too.
+                // If the download fails, this is also the delay before the next attempt
+                metadataRetryAfterUtc[urlMetadataIdp] = DateTime.UtcNow + metadataRetryDelay;
             }
-            if (string.IsNullOrWhiteSpace(xml))
+
+            try
             {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Context.RequestAborted);
+                if (previousXml != null)
+                {
+                    timeout.CancelAfter(metadataRefreshTimeout);
+                }
+
                 // The metadata contain the certificates trusted for the signature of the responses: they must be downloaded
                 // with the standard TLS validation. The Backchannel can be customized through CieOptions if needed.
-                xml = await Options.Backchannel.GetStringAsync(urlMetadataIdp, Context.RequestAborted);
+                var xml = await Options.Backchannel.GetStringAsync(urlMetadataIdp, timeout.Token);
+                var metadata = DeserializeMetadata(xml);
+                if (!HasSigningCertificate(metadata))
+                {
+                    if (previousXml != null)
+                    {
+                        throw new InvalidOperationException("The metadata of the identity provider contain no signing certificate.");
+                    }
+                    // Not cached: the validation of the response fails, and the next request downloads the metadata again
+                    return metadata;
+                }
+
                 // Only a new download restarts the cache duration: a cache hit must not extend it, or the metadata would never be refreshed
-                if (Options.CacheIdpMetadata
-                    && !string.IsNullOrWhiteSpace(xml))
+                if (Options.CacheIdpMetadata)
                 {
                     metadataCache[urlMetadataIdp] = (xml, DateTime.UtcNow);
+                    metadataRetryAfterUtc.TryRemove(urlMetadataIdp, out _);
                 }
+                return metadata;
             }
+            catch (Exception ex) when (previousXml != null && !Context.RequestAborted.IsCancellationRequested)
+            {
+                Logger.MetadataRefreshFailed(urlMetadataIdp, ex);
+                return DeserializeMetadata(previousXml);
+            }
+            catch when (previousXml != null)
+            {
+                // The request has been canceled: it says nothing about the identity provider
+                metadataRetryAfterUtc.TryRemove(urlMetadataIdp, out _);
+                throw;
+            }
+        }
+
+        private static Saml.IdP.EntityDescriptorType DeserializeMetadata(string xml)
+        {
             using var stringReader = new StringReader(xml);
             using var xmlReader = System.Xml.XmlReader.Create(stringReader, new System.Xml.XmlReaderSettings { DtdProcessing = System.Xml.DtdProcessing.Prohibit, XmlResolver = null });
             return (Saml.IdP.EntityDescriptorType)entityDescriptorSerializer.Deserialize(xmlReader);
         }
+
+        // The same certificates that the validation of the signatures trusts
+        private static bool HasSigningCertificate(Saml.IdP.EntityDescriptorType metadata)
+            => metadata.Items?
+                .OfType<Saml.IdP.IDPSSODescriptorType>()
+                .FirstOrDefault()?
+                .KeyDescriptor?
+                .Any(k => k.use == Saml.IdP.KeyTypes.signing
+                    && k.KeyInfo?.Items?.OfType<Saml.IdP.X509DataType>().Any(d => d.Items?.OfType<byte[]>().Any() == true) == true) == true;
 
         private HandleRequestResult ValidateCorrelation(AuthenticationProperties properties)
         {

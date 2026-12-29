@@ -12,6 +12,8 @@ namespace CIE.AspNetCore.Authentication.Extensions
         private static Action<ILogger, Exception> _remoteSignOutSkipped;
         private static Action<ILogger, Exception> _remoteSignOut;
 
+        private static readonly Action<ILogger, string, Exception> _metadataRefreshFailed;
+
         static LoggingExtensions()
         {
             _exceptionProcessingMessage = LoggerMessage.Define(
@@ -38,6 +40,15 @@ namespace CIE.AspNetCore.Authentication.Extensions
                eventId: 8,
                logLevel: LogLevel.Information,
                formatString: "Remote signout request processed.");
+            _metadataRefreshFailed = LoggerMessage.Define<string>(
+               eventId: 9,
+               logLevel: LogLevel.Warning,
+               formatString: "Unable to refresh the metadata of the identity provider from {MetadataUrl}: the previous copy is used.");
+        }
+
+        public static void MetadataRefreshFailed(this ILogger logger, string metadataUrl, Exception ex)
+        {
+            _metadataRefreshFailed(logger, metadataUrl, ex);
         }
 
         public static void ExceptionProcessingMessage(this ILogger logger, Exception ex)
