@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -302,6 +303,91 @@ public class CieHandlerTests
         Assert.Equal("https://idp.test/slo-redirect", request.Url);
         Assert.NotNull(request.Signature);
         Assert.Equal("http://www.w3.org/2001/04/xmldsig-more#rsa-sha256", request.SigAlg);
+    }
+
+    [Theory]
+    [InlineData("http://www.w3.org/2001/04/xmldsig-more#rsa-sha256", "SHA256")]
+    [InlineData("http://www.w3.org/2001/04/xmldsig-more#rsa-sha384", "SHA384")]
+    [InlineData("http://www.w3.org/2001/04/xmldsig-more#rsa-sha512", "SHA512")]
+    public async Task Logout_response_signed_in_the_query_signs_the_user_out(string algorithm, string hash)
+    {
+        await using var host = await CieTestHost.StartAsync(RequestMethod.Redirect);
+        await LoginAsync(host);
+        var request = await CieTestHost.ReadSentMessageAsync(await host.GetAsync("/logout"));
+
+        var response = await host.GetAsync("/signout-cie?" + CieFlow.SignedLogoutQuery(host, request.RelayState, CieFlow.LogoutResponse(request.Xml),
+            algorithm: algorithm, hash: new HashAlgorithmName(hash)));
+
+        Assert.True(CieFlow.IsRedirect(response), await response.Content.ReadAsStringAsync());
+        Assert.Equal("/bye", response.Headers.Location.OriginalString);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.GetAsync("/me")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Logout_response_signed_inside_the_message_is_accepted_with_the_redirect_binding()
+    {
+        await using var host = await CieTestHost.StartAsync(RequestMethod.Redirect);
+        await LoginAsync(host);
+        var request = await CieTestHost.ReadSentMessageAsync(await host.GetAsync("/logout"));
+
+        var response = await host.GetAsync($"/signout-cie?SAMLResponse={Uri.EscapeDataString(CieFlow.Compress(CieFlow.SignedLogoutResponse(host, request.Xml)))}&RelayState={Uri.EscapeDataString(request.RelayState)}");
+
+        Assert.True(CieFlow.IsRedirect(response), await response.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.GetAsync("/me")).StatusCode);
+    }
+
+    public static TheoryData<string> RejectedLogoutQueries() =>
+    [
+        "another key", "another request", "failure status", "another issuer", "SHA-1", "algorithm not allowed", "no signature", "no algorithm", "malformed signature",
+        "message replaced", "relay state replaced", "algorithm replaced", "message repeated", "message repeated with another case",
+        "signed query sent with the POST binding",
+    ];
+
+    [Theory]
+    [MemberData(nameof(RejectedLogoutQueries))]
+    public async Task Logout_response_without_a_valid_signature_in_the_query_does_not_sign_the_user_out(string scenario)
+    {
+        await using var host = await CieTestHost.StartAsync(RequestMethod.Redirect, configure: o =>
+        {
+            if (scenario == "algorithm not allowed")
+            {
+                o.SignatureValidation.AllowedSignatureAlgorithms = ["http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"];
+            }
+        });
+        await LoginAsync(host);
+        var request = await CieTestHost.ReadSentMessageAsync(await host.GetAsync("/logout"));
+        var xml = CieFlow.LogoutResponse(request.Xml);
+        var forged = "SAMLResponse=" + Uri.EscapeDataString(CieFlow.Compress(xml));
+        // signed by the identity provider, but for another request
+        var other = CieFlow.SignedLogoutQuery(host, request.RelayState, CieFlow.LogoutResponse(request.Xml, inResponseTo: "_another"));
+        var signed = CieFlow.SignedLogoutQuery(host, request.RelayState, xml);
+
+        var query = scenario switch
+        {
+            "another key" => CieFlow.SignedLogoutQuery(host, request.RelayState, xml, signer: TestPki.Attacker),
+            "another request" => other,
+            "failure status" => CieFlow.SignedLogoutQuery(host, request.RelayState, CieFlow.LogoutResponse(request.Xml, status: "urn:oasis:names:tc:SAML:2.0:status:Responder")),
+            "another issuer" => CieFlow.SignedLogoutQuery(host, request.RelayState, xml.Replace(CieTestContext.IdpEntityId, "https://another-idp.test")),
+            "SHA-1" => CieFlow.SignedLogoutQuery(host, request.RelayState, xml, algorithm: "http://www.w3.org/2000/09/xmldsig#rsa-sha1", hash: HashAlgorithmName.SHA1),
+            "algorithm not allowed" => CieFlow.SignedLogoutQuery(host, request.RelayState, xml, algorithm: "http://www.w3.org/2001/04/xmldsig-more#rsa-sha512", hash: HashAlgorithmName.SHA512),
+            "no signature" => signed[..signed.IndexOf("&Signature=", StringComparison.Ordinal)],
+            "no algorithm" => Regex.Replace(signed, "&SigAlg=[^&]*", string.Empty),
+            "malformed signature" => Regex.Replace(signed, "&Signature=.*", "&Signature=***"),
+            "message replaced" => Regex.Replace(other, "SAMLResponse=[^&]*", forged),
+            "relay state replaced" => Regex.Replace(signed, "&RelayState=[^&]*", "&RelayState=another"),
+            "algorithm replaced" => signed.Replace("rsa-sha256", "rsa-sha512"),
+            "message repeated" => forged + "&" + other,
+            "message repeated with another case" => forged.Replace("SAMLResponse", "samlresponse") + "&" + other,
+            _ => signed,
+        };
+
+        HttpResponseMessage response = null;
+        var failure = await Record.ExceptionAsync(async () => response = scenario == "signed query sent with the POST binding"
+            ? await CieFlow.PostResponseAsync(host, "/signout-cie?" + query, request.RelayState, xml)
+            : await host.GetAsync("/signout-cie?" + query));
+
+        Assert.True(failure is not null || !CieFlow.IsRedirect(response));
+        Assert.Equal(HttpStatusCode.OK, (await host.GetAsync("/me")).StatusCode);
     }
 
     [Fact]

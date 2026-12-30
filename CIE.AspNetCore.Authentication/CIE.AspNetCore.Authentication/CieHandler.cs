@@ -596,7 +596,9 @@ namespace CIE.AspNetCore.Authentication
 
         private bool ValidateSignOutResponse(LogoutResponseType response, LogoutRequestType request, string serializedResponse, Saml.IdP.EntityDescriptorType metadataIdp)
         {
-            var valid = response.Status.StatusCode.Value == SamlConst.Success && SamlHandler.ValidateLogoutResponse(response, request, serializedResponse, metadataIdp, Options.SignatureValidation);
+            // with the redirect binding the signature is in the query string
+            var redirectQueryString = HttpMethods.IsGet(Request.Method) ? Request.QueryString.Value : null;
+            var valid = response.Status.StatusCode.Value == SamlConst.Success && SamlHandler.ValidateLogoutResponse(response, request, serializedResponse, metadataIdp, Options.SignatureValidation, redirectQueryString);
             if (valid)
             {
                 return true;
