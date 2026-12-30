@@ -456,7 +456,7 @@ namespace CIE.AspNetCore.Authentication
             {
                 var form = await Request.ReadFormAsync();
 
-                var serializedResponse = Encoding.UTF8.GetString(Convert.FromBase64String(form["SAMLResponse"][0]));
+                var serializedResponse = DecodePostMessage(form["SAMLResponse"][0]);
 
                 await _logHandler.LogPostResponse(new PostResponse()
                 {
@@ -509,7 +509,7 @@ namespace CIE.AspNetCore.Authentication
             {
                 var form = await Request.ReadFormAsync();
 
-                var serializedResponse = Encoding.UTF8.GetString(Convert.FromBase64String(form["SAMLResponse"][0]));
+                var serializedResponse = DecodePostMessage(form["SAMLResponse"][0]);
 
                 await _logHandler.LogPostResponse(new PostResponse()
                 {
@@ -550,10 +550,21 @@ namespace CIE.AspNetCore.Authentication
         }
 
         /// <summary>
-        /// Maximum size (in bytes) of a SAML message received with the redirect binding, once decompressed. The messages are
-        /// inflated before any validation, so the size is limited to protect from decompression bombs.
+        /// Maximum size (in bytes) of a SAML message received from the identity provider, once decoded (and decompressed, with
+        /// the redirect binding). The messages are processed before their signature can be verified, so the size is limited to
+        /// protect from decompression bombs and from messages built to consume CPU.
         /// </summary>
-        internal const int MaxDecompressedMessageSize = 1024 * 1024;
+        internal const int MaxMessageSize = 1024 * 1024;
+
+        internal static string DecodePostMessage(string value)
+        {
+            var message = Convert.FromBase64String(value);
+            if (message.Length > MaxMessageSize)
+            {
+                throw new InvalidDataException($"The SAML message exceeds the maximum size of {MaxMessageSize} bytes.");
+            }
+            return Encoding.UTF8.GetString(message);
+        }
 
         internal static string DecompressString(string value)
         {
@@ -564,9 +575,9 @@ namespace CIE.AspNetCore.Authentication
             int read;
             while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
             {
-                if (result.Length + read > MaxDecompressedMessageSize)
+                if (result.Length + read > MaxMessageSize)
                 {
-                    throw new InvalidDataException($"The SAML message exceeds the maximum size of {MaxDecompressedMessageSize} bytes once decompressed.");
+                    throw new InvalidDataException($"The SAML message exceeds the maximum size of {MaxMessageSize} bytes once decompressed.");
                 }
                 result.Write(buffer, 0, read);
             }
