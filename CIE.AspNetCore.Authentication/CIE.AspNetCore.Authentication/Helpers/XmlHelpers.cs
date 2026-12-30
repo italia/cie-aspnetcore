@@ -89,21 +89,9 @@ namespace CIE.AspNetCore.Authentication.Helpers
                 if (xmlMetadata is not null)
                 {
                     var validated = false;
-                    var idpSSODescriptor = xmlMetadata.Items.FirstOrDefault(i => i is Saml.IdP.IDPSSODescriptorType) as Saml.IdP.IDPSSODescriptorType;
-                    if (idpSSODescriptor is not null)
+                    foreach (var certificate in GetSigningCertificates(xmlMetadata))
                     {
-                        foreach (var keyDescriptor in idpSSODescriptor.KeyDescriptor.Where(k => k.use == Saml.IdP.KeyTypes.signing))
-                        {
-                            var keyData = keyDescriptor.KeyInfo.Items.FirstOrDefault(i => i is Saml.IdP.X509DataType) as Saml.IdP.X509DataType;
-                            if (keyData is not null)
-                            {
-                                var x509Cert = keyData.Items.FirstOrDefault(i => i is byte[]) as byte[];
-                                if (x509Cert is not null)
-                                {
-                                    validated |= VerifyAllSignatures(signedDocument, options, X509Helpers.LoadCertificate(x509Cert));
-                                }
-                            }
-                        }
+                        validated |= VerifyAllSignatures(signedDocument, options, certificate);
                     }
                     return validated;
                 }
@@ -115,6 +103,25 @@ namespace CIE.AspNetCore.Authentication.Helpers
             catch (Exception)
             {
                 return false;
+            }
+        }
+
+        /// <summary>
+        /// Gets the certificates that the identity provider declares in its metadata for the signature of its messages.
+        /// </summary>
+        internal static IEnumerable<X509Certificate2> GetSigningCertificates(Saml.IdP.EntityDescriptorType metadata)
+        {
+            var idpSSODescriptor = metadata.Items.FirstOrDefault(i => i is Saml.IdP.IDPSSODescriptorType) as Saml.IdP.IDPSSODescriptorType;
+            if (idpSSODescriptor is null)
+                yield break;
+
+            foreach (var keyDescriptor in idpSSODescriptor.KeyDescriptor.Where(k => k.use == Saml.IdP.KeyTypes.signing))
+            {
+                var keyData = keyDescriptor.KeyInfo.Items.FirstOrDefault(i => i is Saml.IdP.X509DataType) as Saml.IdP.X509DataType;
+                if (keyData?.Items.FirstOrDefault(i => i is byte[]) is byte[] x509Cert)
+                {
+                    yield return X509Helpers.LoadCertificate(x509Cert);
+                }
             }
         }
 
