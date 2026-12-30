@@ -468,6 +468,8 @@ namespace CIE.AspNetCore.Authentication.Saml
         {
             var xmlDoc = XmlHelpers.LoadXmlSecure(serializedResponse);
 
+            // the response itself must be signed: a signed element inside it does not authenticate the message
+            BusinessValidation.ValidationCondition(() => response.Signature == null, ErrorLocalization.InvalidSignature);
             // the signature must be verified against the certificates in the identity provider metadata, not against the key embedded in the message
             BusinessValidation.ValidationNotNull(metadataIdp, ErrorLocalization.InvalidSignature);
             BusinessValidation.ValidationCondition(() => !string.Equals(response.Issuer?.Value, metadataIdp.entityID, StringComparison.OrdinalIgnoreCase), ErrorLocalization.InvalidSignature);
