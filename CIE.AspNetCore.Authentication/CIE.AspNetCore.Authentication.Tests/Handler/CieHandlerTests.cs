@@ -1,5 +1,6 @@
 using CIE.AspNetCore.Authentication.Models;
 using CIE.AspNetCore.Authentication.Tests.Infrastructure;
+using Microsoft.AspNetCore.WebUtilities;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Reflection;
@@ -328,6 +329,28 @@ public class CieHandlerTests
 
         // the request is passed to the next middleware: there is no endpoint for the callback path
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("GET", "")]
+    [InlineData("GET", "SAMLResponse=PGEvPg==")]
+    [InlineData("GET", "RelayState=state")]
+    [InlineData("POST", "")]
+    [InlineData("POST", "RelayState=state")]
+    [InlineData("POST", "SAMLResponse=")]
+    [InlineData("GET", "SAMLResponse=&RelayState=state")]
+    public async Task Logout_callback_without_message_is_skipped(string method, string parameters)
+    {
+        await using var host = await CieTestHost.StartAsync();
+        await LoginAsync(host);
+
+        var response = method == "GET"
+            ? await host.GetAsync("/signout-cie?" + parameters)
+            : await host.PostFormAsync("/signout-cie", QueryHelpers.ParseQuery(parameters).ToDictionary(p => p.Key, p => p.Value.ToString()));
+
+        // the request is passed to the next middleware: there is no endpoint for the callback path
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await host.GetAsync("/me")).StatusCode);
     }
 
     [Fact]
