@@ -15,7 +15,7 @@
 		<PackageProjectUrl>https://github.com/italia/cie-aspnetcore</PackageProjectUrl>
 		<PackageIcon>cie-nuget.png</PackageIcon>
 		<PackageLicenseExpression>MIT</PackageLicenseExpression>
-		<Version>3.0.3</Version>
+		<Version>3.0.4</Version>
 		<PackageRequireLicenseAcceptance>true</PackageRequireLicenseAcceptance>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
 		<RepositoryType>git</RepositoryType>

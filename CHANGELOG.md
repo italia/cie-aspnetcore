@@ -3,6 +3,12 @@
 Tutte le modifiche rilevanti del progetto sono documentate in questo file.
 Il formato si basa su [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/) e il progetto adotta il [Versionamento Semantico](https://semver.org/lang/it/).
 
+## [3.0.4]
+
+### Corretto
+- La `LogoutResponse` firmata nella query string (binding HTTP-Redirect, parametri `SigAlg` e `Signature`) viene ora verificata con i certificati di firma del metadata dell'IdP. Prima veniva rifiutata anche se corretta e l'utente restava collegato all'applicazione.
+- Una richiesta al `RemoteSignOutPath` senza `SAMLResponse`, ad esempio se l'indirizzo viene aperto a mano, passa al middleware successivo invece di terminare con un errore 500.
+
 ## [3.0.3]
 
 ### Sicurezza
